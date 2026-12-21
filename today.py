@@ -171,7 +171,7 @@ query($login: String!, $cursor: String) {
         nameWithOwner
         isPrivate
         isFork
-        stargazers { totalCount }
+        stargazerCount
         defaultBranchRef {
           name
           target {
@@ -260,7 +260,7 @@ def fetch_github_stats(username: str, token: str) -> dict[str, int]:
                 continue
             owned_repos.append(node)
             seen_repo_names.add(node["nameWithOwner"])
-            stars += node["stargazers"]["totalCount"]
+            stars += int(node.get("stargazerCount") or 0)
         if not repo_conn["pageInfo"]["hasNextPage"]:
             break
         cursor = repo_conn["pageInfo"]["endCursor"]
@@ -614,6 +614,84 @@ def build_svg(
 '''
 
 
+def _rest_get(url: str, token: str, params: dict[str, Any] | None = None) -> Any:
+    headers = {"Accept": "application/vnd.github+json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    resp = requests.get(url, headers=headers, params=params, timeout=30)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def fetch_github_stats_rest(username: str, token: str) -> dict[str, int]:
+    """Public-repo REST fallback when a repo-scoped GITHUB_TOKEN restricts GraphQL."""
+    username_lower = username.lower()
+    user = _rest_get(f"https://api.github.com/users/{username}", token)
+    followers = int(user.get("followers") or 0)
+
+    repos: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        batch = _rest_get(
+            f"https://api.github.com/users/{username}/repos",
+            token,
+            params={"per_page": 100, "page": page, "type": "owner"},
+        )
+        if not batch:
+            break
+        repos.extend(batch)
+        if len(batch) < 100:
+            break
+        page += 1
+
+    stars = sum(int(r.get("stargazers_count") or 0) for r in repos)
+    commits = 0
+    additions = 0
+    deletions = 0
+
+    for r in repos:
+        full_name = r["full_name"]
+        c_page = 1
+        while True:
+            try:
+                c_batch = _rest_get(
+                    f"https://api.github.com/repos/{full_name}/commits",
+                    token,
+                    params={"per_page": 100, "page": c_page},
+                )
+            except Exception as exc:
+                print(f"[warn] Skipping REST commits for {full_name}: {exc}", file=sys.stderr)
+                break
+            if not c_batch:
+                break
+            for c in c_batch:
+                login = ((c.get("author") or {}).get("login") or "").lower()
+                email = (((c.get("commit") or {}).get("author") or {}).get("email") or "").lower()
+                if login == username_lower or (email and email in {e.lower() for e in AUTHOR_EMAILS}):
+                    commits += 1
+                    try:
+                        detail = _rest_get(f"https://api.github.com/repos/{full_name}/commits/{c['sha']}", token)
+                        stats_obj = detail.get("stats") or {}
+                        additions += int(stats_obj.get("additions") or 0)
+                        deletions += int(stats_obj.get("deletions") or 0)
+                    except Exception:
+                        pass
+            if len(c_batch) < 100:
+                break
+            c_page += 1
+
+    return {
+        "repos": len(repos),
+        "contributed": len(repos),
+        "stars": stars,
+        "commits": commits,
+        "followers": followers,
+        "additions": additions,
+        "deletions": deletions,
+        "loc": additions - deletions,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate neofetch GitHub profile SVGs.")
     parser.add_argument(
@@ -639,7 +717,14 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        stats = fetch_github_stats(USERNAME, token)
+        try:
+            stats = fetch_github_stats(USERNAME, token)
+        except RuntimeError as exc:
+            if "FORBIDDEN" in str(exc) or "Resource not accessible by integration" in str(exc):
+                print(f"[info] GraphQL restricted for token scope, falling back to REST API: {exc}")
+                stats = fetch_github_stats_rest(USERNAME, token)
+            else:
+                raise
 
     print(f"Stats for {USERNAME}: {stats}")
     print(f"Uptime (IST): {uptime}")
