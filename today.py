@@ -397,13 +397,13 @@ def render_ascii_layer(
 
 
 def _compute_line_chars(stats: dict[str, int], uptime: str) -> int:
-    min_w = 62
+    min_w = 56
     for sec in PROFILE_SECTIONS:
         if "header" in sec:
             min_w = max(min_w, len(sec["header"]) + 4)
         for k, v in sec["rows"]:
             val = uptime if v == "{UPTIME}" else v
-            min_w = max(min_w, len(f". {k}: ... {val}"))
+            min_w = max(min_w, len(f". {k}: .. {val}"))
     loc_str = f"{stats['loc']:,} ( {stats['additions']:,}++, {stats['deletions']:,}-- )"
     min_w = max(min_w, len(". Lines of Code on GitHub: .. ") + len(loc_str))
     r_str = f"{stats['repos']:,} {{Contributed: {stats['contributed']:,}}}"
@@ -444,8 +444,8 @@ def _fmt_dual(
     v2: str,
     width: int,
     extra1: str = "",
+    right_w: int = 20,
 ) -> str:
-    right_w = 23
     left_w = width - 3 - right_w  # " | " separator = 3 chars
     left_prefix = len(f". {k1}: ")
     left_val = f"{v1} {extra1}".strip() if extra1 else v1
@@ -507,9 +507,9 @@ def build_svg(
     t = THEMES[theme_name]
     line_chars = _compute_line_chars(stats, uptime)
 
-    W, H = 1056, 476
+    W, H = 940, 488
     ascii_xml, ascii_fs = render_ascii_layer(
-        ascii_data, x0=22, y0=24, box_w=468, box_h=428
+        ascii_data, x0=10, y0=16, box_w=434, box_h=456
     )
 
     lines_xml: list[str] = []
@@ -524,6 +524,11 @@ def build_svg(
 
     lines_xml.append("")
     lines_xml.append(_fmt_header("- GitHub Stats", line_chars))
+    stats_right_w = max(
+        20,
+        len(f"Stars: .. {stats['stars']:,}"),
+        len(f"Followers: .. {stats['followers']:,}"),
+    )
     lines_xml.append(
         _fmt_dual(
             "Repos",
@@ -532,6 +537,7 @@ def build_svg(
             f"{stats['stars']:,}",
             line_chars,
             extra1=f"{{Contributed: {stats['contributed']:,}}}",
+            right_w=stats_right_w,
         )
     )
     lines_xml.append(
@@ -541,16 +547,17 @@ def build_svg(
             "Followers",
             f"{stats['followers']:,}",
             line_chars,
+            right_w=stats_right_w,
         )
     )
     lines_xml.append(_fmt_loc(stats, line_chars))
 
-    rx = 510
-    row_w = 520
-    info_fs = 14.0
-    line_h = 20.0
+    rx = 456
+    row_w = 468
+    info_fs = 14.8
+    line_h = 21.8
     total_block_h = (len(lines_xml) - 1) * line_h
-    y_start = (H - total_block_h) / 2.0 + 4.0
+    y_start = (H - total_block_h) / 2.0 + 4.5
 
     text_nodes: list[str] = []
     for i, content in enumerate(lines_xml):
@@ -603,7 +610,7 @@ def build_svg(
     </style>
   </defs>
   <rect x="0.5" y="0.5" width="{W - 1}" height="{H - 1}" rx="10" ry="10" fill="{t["bg"]}" stroke="{t["border"]}" stroke-width="1"/>
-  <rect x="1" y="1" width="496" height="{H - 2}" rx="10" ry="10" fill="url(#lanternGlow-{theme_name})"/>
+  <rect x="1" y="1" width="446" height="{H - 2}" rx="10" ry="10" fill="url(#lanternGlow-{theme_name})"/>
   <g class="ascii" xml:space="preserve">
     {ascii_xml}
   </g>
